@@ -11573,7 +11573,7 @@ paths:
                 $ref: '#/components/schemas/ErrorBody'
       summary: List providers for an organization
       tags:
-        - pipes.provider
+        - pipes
   /organizations/{organizationId}/data_integration_configurations/{slug}:
     put:
       description: >-
@@ -11658,7 +11658,7 @@ paths:
                 $ref: '#/components/schemas/ErrorBody'
       summary: Configure a provider for an organization
       tags:
-        - pipes.provider
+        - pipes
   /organizations/{organizationId}/feature-flags:
     get:
       description: Get a list of all enabled feature flags for an organization.
@@ -21878,6 +21878,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointJson'
+        '403':
+          description: The API key cannot read one of the event types in `events`.
+          content:
+            application/json:
+              schema:
+                $ref: >-
+                  #/components/schemas/InsufficientScopeErrorBodyWithRequiredScope
         '409':
           description: A Webhook Endpoint with the same endpoint URL already exists.
           content:
@@ -21948,6 +21955,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/WebhookEndpointJson'
+        '403':
+          description: The API key cannot read one of the event types in `events`.
+          content:
+            application/json:
+              schema:
+                $ref: >-
+                  #/components/schemas/InsufficientScopeErrorBodyWithRequiredScope
         '404':
           description: Webhook endpoint not found.
           content:
@@ -22180,10 +22194,6 @@ tags:
     description: Data integration endpoints.
     externalDocs:
       url: https://workos.com/docs/reference/pipes
-  - name: pipes.provider
-    description: Manage organization-scoped provider configurations.
-    externalDocs:
-      url: https://workos.com/docs/reference/pipes/provider
   - name: platform.teams
     description: Manage teams for platforms.
     externalDocs:
@@ -26921,6 +26931,7 @@ components:
         - id_token_signature_algorithm_not_supported
         - idp_metadata_fetch_failed
         - incomplete_saml_options
+        - insufficient_scope
         - invalid_agent_access_token
         - invalid_certificate
         - invalid_claim
@@ -27591,6 +27602,27 @@ components:
         - code
         - message
         - email_completion_token
+    InsufficientScopeErrorBodyWithRequiredScope:
+      type: object
+      properties:
+        code:
+          type: string
+          const: insufficient_scope
+          description: The error code identifying the type of error.
+          example: insufficient_scope
+        message:
+          type: string
+          description: A human-readable description of the error.
+          example: Request could not be processed.
+        required_scope:
+          type: string
+          description: >-
+            The scope the API key needs for this request. Absent when no scope
+            would allow it.
+          example: users:read
+      required:
+        - code
+        - message
     UnauthorizedErrorBody:
       type: object
       properties:
@@ -35835,6 +35867,15 @@ components:
                         only when `signature_verified` is `true`, and is `null`
                         when the token could not be read.
                       example: https://example.okta.com
+                    unverified_email:
+                      type:
+                        - string
+                        - 'null'
+                      description: >-
+                        The email address the presented token names. WorkOS has
+                        not verified it, and it is `null` when the token could
+                        not be read or names no email address.
+                      example: user@example.com
                     unverified_email_domain:
                       type:
                         - string
@@ -50613,7 +50654,9 @@ components:
           example: https://example.com/webhooks
         secret:
           type: string
-          description: The secret used to sign webhook payloads.
+          description: >-
+            The secret used to sign webhook payloads. A scoped API key receives
+            it only in the response that creates the endpoint.
           example: whsec_0FWAiVGkEfGBqqsJH4aNAGBJ4
         status:
           type: string
@@ -50644,7 +50687,6 @@ components:
         - object
         - id
         - endpoint_url
-        - secret
         - status
         - events
         - created_at
