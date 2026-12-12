@@ -7028,10 +7028,12 @@ paths:
               - GithubOAuth
               - GitLabOAuth
               - GoogleOAuth
+              - AuthentikOIDC
               - GoogleOIDC
               - GoogleSAML
               - IntuitOAuth
               - JumpCloudSAML
+              - AuthentikSAML
               - KeycloakSAML
               - LastPassSAML
               - LinkedInOAuth
@@ -12907,9 +12909,9 @@ paths:
               type: object
               properties:
                 type:
-                  type: string
                   description: The type of issuer, which identifies who operates it.
                   example: claude
+                  type: string
                   const: claude
                 issuer:
                   type: string
@@ -19999,6 +20001,16 @@ paths:
             `after` fetches newer records). Defaults to `normal`.
           schema:
             $ref: '#/components/schemas/PaginationOrder'
+        - name: organization_id
+          required: false
+          in: query
+          description: >-
+            The ID of the organization to filter authorized applications by.
+            When provided, only applications the user authorized for that
+            organization are returned.
+          schema:
+            example: org_01EHZNVPK3SFK441A1RGBFSHRT
+            type: string
       responses:
         '200':
           description: OK
@@ -21205,7 +21217,14 @@ paths:
         - vault
   /vault/v1/keys/data-key:
     post:
-      description: Generate an isolated encryption key for local encryption operations.
+      description: >-
+        Generate a data key for local encryption based on the provided key
+        context. Store the encrypted data key in your application; you can't
+        retrieve it after generation. If the data key is wrapped by a
+        WorkOS-managed key, only an API key from the environment that created it
+        can decrypt the returned `encrypted_keys` value. See [Working across
+        environments](/vault/environments) for the customer-managed key
+        exception.
       operationId: JumpWireWeb.KeyController.create_data_key
       parameters: []
       requestBody:
@@ -21239,7 +21258,14 @@ paths:
         - vault
   /vault/v1/keys/decrypt:
     post:
-      description: Decrypt a previously encrypted data key from WorkOS Vault.
+      description: >-
+        Decrypt a previously encrypted data key from WorkOS Vault. If the data
+        key was wrapped by a WorkOS-managed key, use an API key from the
+        environment that created it. If it was wrapped by a customer-managed
+        key, the calling environment must have the same key configured. A `400`
+        response has an `error` of `No valid key in metadata` or `Invalid
+        request parameters`. See [decrypt errors and
+        troubleshooting](/vault/environments#troubleshoot-decryption).
       operationId: JumpWireWeb.KeyController.decrypt
       parameters: []
       requestBody:
@@ -21261,7 +21287,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: Bad request.
+              examples:
+                unwrap_failed:
+                  value:
+                    error: No valid key in metadata
+                invalid_parameters:
+                  value:
+                    error: Invalid request parameters
+          description: >-
+            Vault could not unwrap the data key, or the request parameters were
+            invalid.
       summary: Decrypt a data key
       tags:
         - vault
@@ -21307,7 +21342,13 @@ paths:
         - vault
   /vault/v1/keys/rekey:
     post:
-      description: Decrypt an existing data key and re-encrypt it under a new key context.
+      description: >-
+        Re-encrypt an existing data key under a new key context without
+        re-encrypting the underlying data. Rekey operates within the calling
+        WorkOS environment; it can't transfer a data key between environments.
+        If the encrypted data key has multiple key entries, Vault uses the first
+        entry it can decrypt. If none can be decrypted, Vault returns `400` with
+        `{"error": "No valid key in metadata"}`.
       operationId: JumpWireWeb.KeyController.rekey
       parameters: []
       requestBody:
@@ -21336,7 +21377,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: Validation error.
-      summary: Re-encrypt a data key
+      summary: Rekey a data key
       tags:
         - vault
   /vault/v1/keys/{id}:
@@ -30232,12 +30273,22 @@ components:
                   The OAuth resource associated with the authorized connect
                   application, if one was requested.
                 example: https://api.example.com/resource
+              organization_id:
+                type:
+                  - string
+                  - 'null'
+                description: >-
+                  The ID of the organization the user selected when authorizing
+                  the application, or `null` if the application was authorized
+                  without an organization.
+                example: org_01EHZNVPK3SFK441A1RGBFSHRT
               application:
                 $ref: '#/components/schemas/ConnectApplication'
             required:
               - object
               - id
               - granted_scopes
+              - organization_id
               - application
           description: The list of records for the current page.
         list_metadata:
@@ -30302,6 +30353,12 @@ components:
                   The OAuth resource associated with the authorized connect
                   application, if one was requested.
                 example: https://api.example.com/resource
+              organization_id:
+                type: string
+                description: >-
+                  The ID of the organization the user authorized the application
+                  for.
+                example: org_01EHZNVPK3SFK441A1RGBFSHRT
               application:
                 $ref: '#/components/schemas/ConnectApplication'
               user_id:
@@ -30312,6 +30369,7 @@ components:
               - object
               - id
               - granted_scopes
+              - organization_id
               - application
               - user_id
           description: The list of records for the current page.
@@ -31573,10 +31631,12 @@ components:
             - GitHubOAuth
             - GitLabOAuth
             - GoogleOAuth
+            - AuthentikOIDC
             - GoogleOIDC
             - GoogleSAML
             - IntuitOAuth
             - JumpCloudSAML
+            - AuthentikSAML
             - KeycloakSAML
             - LastPassSAML
             - LinkedInOAuth
@@ -31767,6 +31827,7 @@ components:
           example: gsuite directory
           type: string
           enum:
+            - authentik scim v2.0
             - azure scim v2.0
             - bamboohr
             - breathe hr
@@ -32808,9 +32869,9 @@ components:
           description: The ID of the Organization that trusts the issuer.
           example: org_01EHZNVPK3SFK441A1RGBFSHRT
         type:
-          type: string
           description: The type of issuer, which identifies who operates it.
           example: claude
+          type: string
           const: claude
         issuer:
           type: string
@@ -32951,12 +33012,16 @@ components:
             when there is no WorkOS-recorded reason.
             `establishing_member_membership_ended` means the member who
             established an organization-owned connection is no longer an active
-            member. Additional values may be added. Historical events may omit
-            this field.
+            member. `client_rejected` means the authorization server of an MCP
+            server refused the OAuth client of the connection while refreshing
+            it. Additional values may be added. Historical events may omit this
+            field.
           example: null
           oneOf:
             - type: string
-              const: establishing_member_membership_ended
+              enum:
+                - establishing_member_membership_ended
+                - client_rejected
             - type: 'null'
         created_at:
           format: date-time
@@ -35247,10 +35312,13 @@ components:
                         WorkOS.
                       example: dcr
                     protected_resource_id:
-                      type: string
+                      type:
+                        - string
+                        - 'null'
                       description: >-
                         The ID of the protected resource that refused the
-                        client.
+                        client, or `null` when refused by the environment's
+                        trusted client list without a protected resource.
                       example: protected_resource_01JZ8X4N2R7Q9M3K5T6V8W0Y1A
                     point:
                       type: string
@@ -37595,10 +37663,12 @@ components:
                         - GitHubOAuth
                         - GitLabOAuth
                         - GoogleOAuth
+                        - AuthentikOIDC
                         - GoogleOIDC
                         - GoogleSAML
                         - IntuitOAuth
                         - JumpCloudSAML
+                        - AuthentikSAML
                         - KeycloakSAML
                         - LastPassSAML
                         - LinkedInOAuth
@@ -37759,10 +37829,12 @@ components:
                         - GitHubOAuth
                         - GitLabOAuth
                         - GoogleOAuth
+                        - AuthentikOIDC
                         - GoogleOIDC
                         - GoogleSAML
                         - IntuitOAuth
                         - JumpCloudSAML
+                        - AuthentikSAML
                         - KeycloakSAML
                         - LastPassSAML
                         - LinkedInOAuth
@@ -37923,10 +37995,12 @@ components:
                         - GitHubOAuth
                         - GitLabOAuth
                         - GoogleOAuth
+                        - AuthentikOIDC
                         - GoogleOIDC
                         - GoogleSAML
                         - IntuitOAuth
                         - JumpCloudSAML
+                        - AuthentikSAML
                         - KeycloakSAML
                         - LastPassSAML
                         - LinkedInOAuth
@@ -38257,6 +38331,7 @@ components:
                     type:
                       type: string
                       enum:
+                        - authentik scim v2.0
                         - azure scim v2.0
                         - bamboohr
                         - breathe hr
@@ -38387,6 +38462,7 @@ components:
                     type:
                       type: string
                       enum:
+                        - authentik scim v2.0
                         - azure scim v2.0
                         - bamboohr
                         - breathe hr
@@ -47230,13 +47306,19 @@ components:
             the organization, so its credentials were cleared. An organization
             admin must provide new credentials.
 
+            - `client_rejected`: The authorization server of an MCP server
+            refused the connection's OAuth client while refreshing it, for
+            example because the client was deleted. The user must reconnect.
+
 
             Additional values may be added; treat an unrecognized value as an
             unknown reason.
           example: null
           oneOf:
             - type: string
-              const: establishing_member_membership_ended
+              enum:
+                - establishing_member_membership_ended
+                - client_rejected
             - type: 'null'
         created_at:
           type: string
@@ -47983,13 +48065,20 @@ components:
                           credentials were cleared. An organization admin must
                           provide new credentials.
 
+                          - `client_rejected`: The authorization server of an
+                          MCP server refused the connection's OAuth client while
+                          refreshing it, for example because the client was
+                          deleted. The user must reconnect.
+
 
                           Additional values may be added; treat an unrecognized
                           value as an unknown reason.
                         example: null
                         oneOf:
                           - type: string
-                            const: establishing_member_membership_ended
+                            enum:
+                              - establishing_member_membership_ended
+                              - client_rejected
                           - type: 'null'
                       created_at:
                         type: string
@@ -48212,13 +48301,20 @@ components:
                         credentials were cleared. An organization admin must
                         provide new credentials.
 
+                        - `client_rejected`: The authorization server of an MCP
+                        server refused the connection's OAuth client while
+                        refreshing it, for example because the client was
+                        deleted. The user must reconnect.
+
 
                         Additional values may be added; treat an unrecognized
                         value as an unknown reason.
                       example: null
                       oneOf:
                         - type: string
-                          const: establishing_member_membership_ended
+                          enum:
+                            - establishing_member_membership_ended
+                            - client_rejected
                         - type: 'null'
                     created_at:
                       type: string
@@ -50813,10 +50909,12 @@ components:
             - GitHubOAuth
             - GitLabOAuth
             - GoogleOAuth
+            - AuthentikOIDC
             - GoogleOIDC
             - GoogleSAML
             - IntuitOAuth
             - JumpCloudSAML
+            - AuthentikSAML
             - KeycloakSAML
             - LastPassSAML
             - LinkedInOAuth
