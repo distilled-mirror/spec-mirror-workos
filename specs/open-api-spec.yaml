@@ -674,7 +674,9 @@ paths:
         token), autonomous (the agent acting as itself in an organization),
         agent-delegated (the agent exchanging its own access token for a new
         session on the same instance), or a refresh of a previously issued
-        refresh token.
+        refresh token. Pass an optional `resource` URI to target a specific
+        audience; when omitted, the token's audience defaults to your
+        application's `client_id`.
       operationId: AgentBlueprintsTokenController_mintToken
       parameters:
         - name: agent_blueprint_id
@@ -708,6 +710,15 @@ paths:
                         The token identifies the user and organization;
                         effective permissions are resolved server-side.
                       example: eyJhbGciOiJSUzI1NiIsImtpZCI6...
+                    resource:
+                      type: string
+                      minLength: 1
+                      description: >-
+                        Optional target resource URI for the minted token's
+                        `aud` claim (RFC 8707 resource indicator). When omitted,
+                        the token's audience defaults to your application's
+                        `client_id`.
+                      example: https://api.example.com
                     intent:
                       type: string
                       minLength: 1
@@ -735,6 +746,15 @@ paths:
                         The organization the agent acts within when operating as
                         itself.
                       example: org_01EHWNCE74X7JSDV0X3SZ3KJNY
+                    resource:
+                      type: string
+                      minLength: 1
+                      description: >-
+                        Optional target resource URI for the minted token's
+                        `aud` claim (RFC 8707 resource indicator). When omitted,
+                        the token's audience defaults to your application's
+                        `client_id`.
+                      example: https://api.example.com
                     intent:
                       type: string
                       minLength: 1
@@ -788,9 +808,9 @@ paths:
                       type: string
                       minLength: 1
                       description: >-
-                        The refresh token issued with a previous agent access
-                        token. Refresh tokens are single-use: each refresh
-                        rotates it.
+                        The opaque refresh token issued with a previous agent
+                        access token. Refresh tokens are single-use: each
+                        refresh rotates it.
                       example: njGkA8Wyht0GBEGGA0Zh1Q3wZzL2...
                     intent:
                       type: string
@@ -832,6 +852,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+        '429':
+          description: ''
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBodyWithCode'
       summary: Mint an agent token
       tags:
         - agents.blueprints.tokens
@@ -841,10 +867,10 @@ paths:
       description: >-
         Validates an agent access token: verifies its signature against the
         environment, that it was minted under this blueprint, and that the
-        backing session is live (not revoked or expired, and — for delegated
-        sessions — that the delegating user session has not ended). Returns the
-        token claims and session metadata when valid; invalid tokens are
-        reported as errors with stable codes.
+        backing session and application grant are live (not revoked or expired,
+        and — for delegated sessions — that the delegating user session has not
+        ended). Returns the token claims and session metadata when valid;
+        invalid tokens are reported as errors with stable codes.
       operationId: AgentBlueprintsTokenController_validateToken
       parameters:
         - name: agent_blueprint_id
@@ -1614,11 +1640,12 @@ paths:
   /agents/sessions/{agent_instance_session_id}/revoke:
     post:
       description: >-
-        Revokes an agent instance session, invalidating its refresh token and
-        every access token minted under it. Revocation is idempotent: revoking
-        an already-revoked session keeps the original `revoked_at`, and revoking
-        an already-expired session returns the session with `status: expired`
-        and a null `revoked_at`.
+        Revokes an agent instance session along with its application grant and
+        every other session issued under that grant, invalidating their refresh
+        tokens and access tokens. Revocation is idempotent: revoking an
+        already-revoked session keeps the original `revoked_at`, and revoking an
+        already-expired session returns the session with `status: expired` and a
+        null `revoked_at`.
       operationId: AgentInstanceSessionsController_revoke
       parameters:
         - name: agent_instance_session_id
@@ -11634,10 +11661,10 @@ paths:
             The request body is invalid. Possible reasons: the body is empty (at
             least one of `enabled`, `scopes`, `client_id`, or `config` must be
             provided); a credential is blank or a secret is supplied without a
-            client ID; public OAuth client saves are not enabled; credentials
-            were supplied for a provider that does not support
-            organization-managed credentials; or `config` is invalid for this
-            provider.
+            client ID; a client ID is supplied without a secret for a provider
+            that does not enable PKCE or requires a secret; credentials were
+            supplied for a provider that does not support organization-managed
+            credentials; or `config` is invalid for this provider.
           content:
             application/json:
               schema:
@@ -25151,7 +25178,9 @@ components:
       properties:
         value:
           type: string
-          description: The PEM-encoded X.509 certificate.
+          description: >-
+            The PEM-encoded X.509 certificate. Must use an RSA key of at least
+            2048 bits or an ECDSA key on P-384 or P-521.
           example: '-----BEGIN CERTIFICATE-----MIIC...-----END CERTIFICATE-----'
       required:
         - value
@@ -26498,6 +26527,7 @@ components:
               - connection.saml_certificate_renewal_required
               - connection.saml_certificate_renewed
               - connection.saml_certificate_replaced
+              - connection.saml_certificate_retired
               - connection.deleted
               - dsync.activated
               - dsync.deleted
@@ -26968,6 +26998,7 @@ components:
         - authentication_method_not_allowed
         - authorization_resource_external_id_conflict
         - bad_request
+        - blueprint_not_linked
         - both_saml_and_oidc_options_provided
         - cannot_deactivate_pending_organization_membership
         - cannot_delete_last_certificate
@@ -27060,6 +27091,7 @@ components:
         - invalid_refresh_token
         - invalid_request
         - invalid_request_parameters
+        - invalid_resource
         - invalid_role
         - invalid_state
         - invalid_url
@@ -27118,6 +27150,7 @@ components:
         - radar_sms_challenge
         - radar_sms_sign_in_challenge
         - rate_limit_exceeded
+        - refresh_too_early
         - resource_has_dependents
         - resource_limit_exceeded
         - resource_type_update_in_progress
@@ -27150,6 +27183,7 @@ components:
         - user_not_member_of_organization
         - user_session_ended
         - verification_id_required
+        - weak_certificate_key
         - wildcard_default_redirect_uri_not_allowed
         - wrong_account
     ErrorBodyWithCode:
@@ -29823,8 +29857,8 @@ components:
         refresh_token:
           type: string
           description: >-
-            Single-use refresh token for rotating the access token within the
-            session lifetime.
+            Single-use, opaque refresh token for rotating the access token
+            within the session lifetime.
           example: njGkA8Wyht0GBEGGA0Zh1Q3wZzL2...
         agent_instance_id:
           type: string
@@ -29879,8 +29913,8 @@ components:
             - string
             - 'null'
           description: >-
-            The application grant backing the token, or `null` when the token is
-            backed by an agent instance session.
+            The ID of the application grant the token was issued under, or
+            `null` if not applicable.
           example: app_grant_01EHWNCE74X7JSDV0X3SZ3KJNY
         organization_id:
           type: string
@@ -35398,6 +35432,7 @@ components:
                         - agent_user
                         - agent_user_ema
                         - agent_anonymous
+                        - agent_autonomous
                       description: How the grant was obtained.
                       example: connect
                     organization_id:
@@ -35552,10 +35587,12 @@ components:
                           enum:
                             - registered
                             - environment
+                            - application
                             - unregistered
                           description: >-
                             Whether the resource is customer-registered, the
-                            environment itself, or an unregistered audience.
+                            environment itself, a userland application, or an
+                            unregistered audience.
                           example: registered
                         uri:
                           type: string
@@ -35656,6 +35693,7 @@ components:
                         - agent_user
                         - agent_user_ema
                         - agent_anonymous
+                        - agent_autonomous
                       description: How the grant was obtained.
                       example: connect
                     application_id:
@@ -35764,6 +35802,7 @@ components:
                         - agent_user
                         - agent_user_ema
                         - agent_anonymous
+                        - agent_autonomous
                       description: How the grant was obtained.
                       example: connect
                     application_id:
@@ -38308,6 +38347,82 @@ components:
                     - connection
                     - certificate
                     - replaced_at
+                  description: The event payload.
+                created_at:
+                  format: date-time
+                  type: string
+                  description: An ISO 8601 timestamp.
+                  example: '2026-01-15T12:00:00.000Z'
+                context:
+                  $ref: '#/components/schemas/EventContextDto'
+                object:
+                  type: string
+                  description: Distinguishes the Event object.
+                  const: event
+              required:
+                - id
+                - event
+                - data
+                - created_at
+                - object
+            - type: object
+              properties:
+                id:
+                  type: string
+                  description: Unique identifier for the event.
+                  example: event_01EHZNVPK3SFK441A1RGBFSHRT
+                event:
+                  type: string
+                  const: connection.saml_certificate_retired
+                data:
+                  type: object
+                  properties:
+                    connection:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          description: Unique identifier of the connection.
+                          example: conn_01EHWNCE74X7JSDV0X3SZ3KJNY
+                        organization_id:
+                          type: string
+                          description: >-
+                            The ID of the organization the connection belongs
+                            to.
+                          example: org_01EHWNCE74X7JSDV0X3SZ3KJNY
+                      required:
+                        - id
+                      description: The connection the certificate was retired from.
+                    certificate:
+                      type: object
+                      properties:
+                        certificate_type:
+                          type: string
+                          enum:
+                            - ResponseSigning
+                            - RequestSigning
+                            - ResponseEncryption
+                          description: The type of the SAML certificate.
+                          example: ResponseSigning
+                        expiry_date:
+                          format: date-time
+                          type: string
+                          description: >-
+                            The expiry date of the retired certificate. Absent
+                            when it is unknown.
+                          example: '2026-01-15T12:00:00.000Z'
+                      required:
+                        - certificate_type
+                      description: The retired SAML certificate details.
+                    retired_at:
+                      format: date-time
+                      type: string
+                      description: An ISO 8601 timestamp.
+                      example: '2026-01-15T12:00:00.000Z'
+                  required:
+                    - connection
+                    - certificate
+                    - retired_at
                   description: The event payload.
                 created_at:
                   format: date-time
